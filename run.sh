@@ -10,7 +10,8 @@ python vtuber.py \
     --image "vtuber.png" \
     --scale 0.6 \
     --position "bottom-right" \
-    --noise-gate 0.05 \
-    --threshold 0.02 \
+    --noise-gate 0.008 \
+    --threshold 0.015 \
     --bounce 20 \
-    --sink 30
+    --sink 30 \
+    --speed 0.15
