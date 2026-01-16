@@ -14,14 +14,27 @@ class VTuberOverlay(QWidget):
         super().__init__()
         self.args = args
 
-        full_pixmap = QPixmap(args.image)
-        if full_pixmap.isNull():
-            print(f"Error: Could not load image {args.image}")
+        idle_pixmap = QPixmap(args.idle_image)
+        if idle_pixmap.isNull():
+            print(f"Error: Could not load idle image {args.idle_image}")
             sys.exit(1)
 
-        self.width = int(full_pixmap.width() * args.scale)
-        self.height = int(full_pixmap.height() * args.scale)
-        self.original_pixmap = full_pixmap.scaled(
+        talking_pixmap = QPixmap(args.talking_image)
+        if talking_pixmap.isNull():
+            print(f"Error: Could not load talking image {args.talking_image}")
+            sys.exit(1)
+
+        self.width = int(idle_pixmap.width() * args.scale)
+        self.height = int(idle_pixmap.height() * args.scale)
+
+        self.idle_pixmap = idle_pixmap.scaled(
+            self.width,
+            self.height,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        
+        self.talking_pixmap = talking_pixmap.scaled(
             self.width,
             self.height,
             Qt.AspectRatioMode.KeepAspectRatio,
@@ -67,7 +80,7 @@ class VTuberOverlay(QWidget):
         elif self.args.position == "top-left":
             x = 0
             y = 0
-        else:  # center
+        else:
             x = (screen.width() - self.width) // 2
             y = (screen.height() - self.window_height) // 2
 
@@ -108,8 +121,11 @@ class VTuberOverlay(QWidget):
         brightness = int((0.5 + 0.5 * self.vol_ratio) * 255)
         draw_y = int(self.current_y)
 
+        is_talking = self.volume_level > self.args.noise_gate
+        current_pixmap = self.talking_pixmap if is_talking else self.idle_pixmap
+
         painter.setOpacity(1.0)
-        painter.drawPixmap(0, draw_y, self.original_pixmap)
+        painter.drawPixmap(0, draw_y, current_pixmap)
 
         if brightness < 255:
             painter.setCompositionMode(
@@ -122,7 +138,10 @@ class VTuberOverlay(QWidget):
 def main():
     parser = argparse.ArgumentParser(description="VTuber Overlay CLI")
     parser.add_argument(
-        "--image", type=str, default="vtuber.png", help="Path to PNG image"
+        "--idle-image", type=str, default="avatar_idle.png", help="Path to idle PNG image"
+    )
+    parser.add_argument(
+        "--talking-image", type=str, default="avatar_talking.png", help="Path to talking PNG image"
     )
     parser.add_argument(
         "--scale", type=float, default=0.6, help="Scale factor for the image"
