@@ -14,34 +14,24 @@ class VTuberOverlay(QWidget):
         super().__init__()
         self.args = args
 
-        idle_pixmap = QPixmap(args.idle_image)
-        if idle_pixmap.isNull():
+        self.original_idle = QPixmap(args.idle_image)
+        if self.original_idle.isNull():
             print(f"Error: Could not load idle image {args.idle_image}")
             sys.exit(1)
 
-        talking_pixmap = QPixmap(args.talking_image)
-        if talking_pixmap.isNull():
+        self.original_talking = QPixmap(args.talking_image)
+        if self.original_talking.isNull():
             print(f"Error: Could not load talking image {args.talking_image}")
             sys.exit(1)
 
-        self.width = int(idle_pixmap.width() * args.scale)
-        self.height = int(idle_pixmap.height() * args.scale)
-
-        self.idle_pixmap = idle_pixmap.scaled(
-            self.width,
-            self.height,
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
+        self.current_scale = args.scale
+        self.current_y = float(args.bounce)
+        self.vol_ratio = 0.0
+        self.volume_level = 0.0
         
-        self.talking_pixmap = talking_pixmap.scaled(
-            self.width,
-            self.height,
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
-
-        self.window_height = self.height + args.bounce
+        self.is_dragging = False
+        self.last_mouse_y = 0
+        self.is_talking_state = False
 
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
@@ -52,18 +42,38 @@ class VTuberOverlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
 
-        self.resize(self.width, self.window_height)
-        self.move_to_position()
-
-        self.current_y = float(args.bounce)
-        self.vol_ratio = 0.0
-        self.volume_level = 0.0
+        self.apply_scale()
 
         self.timer = QTimer()
         self.timer.timeout.connect(self.update_animation)
         self.timer.start(16)
 
         self.start_audio()
+
+    def apply_scale(self):
+        self.current_scale = max(0.1, self.current_scale)
+
+        self.width = int(self.original_idle.width() * self.current_scale)
+        self.height = int(self.original_idle.height() * self.current_scale)
+
+        self.idle_pixmap = self.original_idle.scaled(
+            self.width,
+            self.height,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        
+        self.talking_pixmap = self.original_talking.scaled(
+            self.width,
+            self.height,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+
+        self.window_height = self.height + self.args.bounce
+        
+        self.resize(self.width, self.window_height)
+        self.move_to_position()
 
     def move_to_position(self):
         screen = QApplication.primaryScreen().geometry()
@@ -86,11 +96,59 @@ class VTuberOverlay(QWidget):
 
         self.move(x, y)
 
+    def wheelEvent(self, event):
+        delta = event.angleDelta().y()
+        self.current_scale *= (1.0 + delta * 0.0005)
+        self.apply_scale()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.is_dragging = True
+            self.last_mouse_y = event.globalPosition().y()
+
+    def mouseMoveEvent(self, event):
+        if self.is_dragging:
+            current_y = event.globalPosition().y()
+            dy = self.last_mouse_y - current_y
+            self.last_mouse_y = current_y
+            
+            self.current_scale += dy * 0.005
+            self.apply_scale()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.is_dragging = False
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Plus or event.key() == Qt.Key.Key_Equal:
+            self.current_scale *= 1.1
+            self.apply_scale()
+        elif event.key() == Qt.Key.Key_Minus:
+            self.current_scale *= 0.9
+            self.apply_scale()
+
     def audio_callback(self, indata, frames, time_info, status):
-        rms = np.sqrt(np.mean(indata**2))
-        if rms < self.args.noise_gate:
-            rms = 0.0
-        self.volume_level = max(self.volume_level * 0.9, rms)
+        data = indata.flatten()
+        data = data - np.mean(data)
+        
+        rms = np.sqrt(np.mean(data**2))
+        
+        gate_open = self.args.noise_gate
+        gate_close = self.args.noise_gate * 0.6
+        
+        if self.is_talking_state:
+            if rms < gate_close:
+                self.is_talking_state = False
+        else:
+            if rms > gate_open:
+                self.is_talking_state = True
+        
+        target_vol = rms if self.is_talking_state else 0.0
+        
+        if target_vol > self.volume_level:
+            self.volume_level = self.volume_level * 0.3 + target_vol * 0.7
+        else:
+            self.volume_level = self.volume_level * 0.9 + target_vol * 0.1
 
     def start_audio(self):
         def _stream():
